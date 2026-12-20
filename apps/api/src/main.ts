@@ -21,6 +21,12 @@ function basicAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 // 다른 사이트가 브라우저에 저장된 인증으로 POST 하는 것 차단
+// 다른 사이트가 이 화면을 iframe 에 넣거나(클릭 가로채기) 파일 형식을 추측하지 못하게
+function securityHeaders(_req: Request, res: Response, next: NextFunction) {
+  res.set({ 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+  next();
+}
+
 function sameOriginWrites(req: Request, res: Response, next: NextFunction) {
   const site = req.headers['sec-fetch-site'];
   if (req.method !== 'GET' && site && site !== 'same-origin') return res.status(403).end();
@@ -30,7 +36,7 @@ function sameOriginWrites(req: Request, res: Response, next: NextFunction) {
 async function bootstrap() {
   if (PASSWORD.length < 12) throw new Error('ADMIN_PASSWORD 를 12자 이상으로 설정하세요');
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.use(basicAuth, sameOriginWrites, auditMiddleware);
+  app.use(securityHeaders, basicAuth, sameOriginWrites, auditMiddleware);
   app.setGlobalPrefix('api');
   app.useStaticAssets(process.env.WEB_DIST || join(__dirname, '../../web/dist'));
   await app.listen(PORT, HOST);

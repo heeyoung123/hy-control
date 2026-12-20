@@ -10,8 +10,14 @@ rm -f /etc/fail2ban/filter.d/home-control-scanner.conf /etc/fail2ban/jail.d/home
 install -m 644 filter.d/hy-control-scanner.conf /etc/fail2ban/filter.d/
 install -m 644 jail.d/hy-control.local /etc/fail2ban/jail.d/
 
-echo "== 규칙을 지금 로그에 대 보기 (이만큼 잡혔을 것)"
-fail2ban-regex /var/log/nginx/access.log /etc/fail2ban/filter.d/hy-control-scanner.conf | grep -E "^(Lines|Failregex):"
+echo "== 규칙을 지금 로그에 대 보기"
+out=$(fail2ban-regex /var/log/nginx/access.log /etc/fail2ban/filter.d/hy-control-scanner.conf)
+echo "$out" | grep -E "^(Lines|Failregex):"
+# 로그에 털기 요청이 있는데 규칙이 0건이면 규칙이 틀린 것 (2026-12-20 에 실제로 그랬음)
+if grep -qiE '"[A-Z]+ [^" ]*(\.env|\.git/|/wp-)' /var/log/nginx/access.log && echo "$out" | grep -qE "^Failregex: 0 total"; then
+  echo "❌ 로그에 털기 요청이 있는데 규칙이 하나도 못 잡음. 필터를 고치세요" >&2
+  exit 1
+fi
 
 systemctl enable fail2ban
 systemctl restart fail2ban
