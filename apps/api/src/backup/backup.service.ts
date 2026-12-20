@@ -1,0 +1,119 @@
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DATA_DIR, openDb } from '../db';
+import { DockerService } from '../docker/docker.service';
+import { type BackupRun, type BackupSummary, isDue, toPrune } from './policy';
+
+// 백업할 postgres 컨테이너 이름 (쉼표로). 비우면 백업 기능 꺼짐
+const TARGETS = (process.env.BACKUP_PG_CONTAINERS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const KEEP_DAYS = Number(process.env.BACKUP_KEEP_DAYS || 30);
+const HOUR = Number(process.env.BACKUP_HOUR || 4);
+const TZ = process.env.BACKUP_TZ || 'Asia/Seoul';
+const DIR = join(DATA_DIR, 'backups');
+
+
+/** 매일 정한 시각에 pg_dump (docker exec). 파일은 data/backups, 기록은 SQLite (kscold backup 방식) */
+@Injectable()
+export class BackupService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger('backup');
+  private timer?: NodeJS.Timeout;
+  private running = false;
+
+  constructor(private readonly docker: DockerService) {}
+
+  onModuleInit() {
+    openDb().exec('CREATE TABLE IF NOT EXISTS backup_runs (at INTEGER, target TEXT, ok INTEGER, bytes INTEGER, ms INTEGER, file TEXT, error TEXT)');
+    if (!TARGETS.length) return this.log.log('BACKUP_PG_CONTAINERS 가 비어 있어 백업 꺼짐');
+    this.timer = setInterval(() => this.tick(), 60_000);
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+
+  private lastOkAt(target?: string): number | null {
+    const row = openDb()
+      .prepare(`SELECT max(at) v FROM backup_runs WHERE ok = 1 ${target ? 'AND target = ?' : ''}`)
+      .get(...(target ? [target] : [])) as { v: number | null };
+    return row.v;
+  }
+
+  private async tick() {
+    // 대상마다 따로: 하나가 실패해도 다른 건 뜬다. 실패한 대상은 다음 분에 다시 시도
+    for (const t of TARGETS) if (!this.running && isDue(Date.now(), this.lastOkAt(t), HOUR, TZ)) await this.run(t);
+  }
+
+  async runAll() {
+    if (this.running) return { ok: false, error: '이미 백업 중' };
+    const results = [];
+    for (const t of TARGETS) results.push(await this.run(t));
+    return { ok: results.every((r) => r.ok), results };
+  }
+
+  private async run(target: string): Promise<BackupRun> {
+    this.running = true;
+    const started = Date.now();
+    let run: BackupRun;
+    try {
+      const env = await this.docker.env(target);
+      const user = env.POSTGRES_USER || 'postgres';
+      const db = env.POSTGRES_DB || user;
+      // -Fc: 압축된 사용자 지정 형식. 되살릴 때 pg_restore
+      const r = await this.docker.exec(target, ['pg_dump', '-U', user, '-d', db, '-Fc']);
+      if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `pg_dump 종료 코드 ${r.exitCode}`);
+      if (r.stdout.subarray(0, 5).toString() !== 'PGDMP') throw new Error('덤프 형식이 아님');
+      await mkdir(DIR, { recursive: true });
+      const file = `${target}-${db}-${new Date(started).toISOString().replace(/[-:]/g, '').slice(0, 15)}Z.dump`;
+      await writeFile(join(DIR, `${file}.tmp`), r.stdout, { mode: 0o644 });
+      await rename(join(DIR, `${file}.tmp`), join(DIR, file));
+      run = { at: started, target, ok: true, bytes: r.stdout.length, ms: Date.now() - started, file, error: null };
+      this.log.log(`${target} 백업 ${file} (${(r.stdout.length / 1024).toFixed(0)}KB)`);
+      await this.prune();
+    } catch (e) {
+      run = { at: started, target, ok: false, bytes: 0, ms: Date.now() - started, file: null, error: (e as Error).message.slice(0, 300) };
+      this.log.error(`${target} 백업 실패: ${run.error}`);
+    } finally {
+      this.running = false;
+    }
+    openDb().prepare('INSERT INTO backup_runs VALUES (?,?,?,?,?,?,?)').run(run.at, run.target, Number(run.ok), run.bytes, run.ms, run.file, run.error);
+    return run;
+  }
+
+  private async files() {
+    const names = (await readdir(DIR).catch(() => [] as string[])).filter((n) => n.endsWith('.dump'));
+    const out = await Promise.all(names.map(async (name) => ({ name, ...(await stat(join(DIR, name)).then((s) => ({ size: s.size, at: s.mtimeMs }))) })));
+    return out.sort((a, b) => b.at - a.at);
+  }
+
+  private async prune() {
+    for (const t of TARGETS) {
+      const mine = (await this.files()).filter((f) => f.name.startsWith(`${t}-`));
+      for (const f of toPrune(mine, Date.now(), KEEP_DAYS)) await unlink(join(DIR, f.name));
+    }
+  }
+
+  /** 점검표용 */
+  health() {
+    const last = openDb().prepare('SELECT ok, error FROM backup_runs ORDER BY at DESC LIMIT 1').get() as { ok: number; error: string | null } | undefined;
+    const oks = TARGETS.map((t) => this.lastOkAt(t));
+    return {
+      configured: TARGETS.length > 0,
+      // 대상 중 가장 오래된 성공 (하나라도 밀리면 그게 보이게)
+      lastOkAt: oks.some((v) => v == null) ? null : Math.min(...(oks as number[])),
+      lastError: last && !last.ok ? last.error : null,
+    };
+  }
+
+  async summary(): Promise<BackupSummary> {
+    return {
+      ...this.health(),
+      targets: TARGETS,
+      keepDays: KEEP_DAYS,
+      schedule: `매일 ${HOUR}시 (${TZ})`,
+      running: this.running,
+      files: await this.files(),
+      runs: openDb().prepare('SELECT * FROM backup_runs ORDER BY at DESC LIMIT 20').all() as unknown as BackupRun[],
+    };
+  }
+}

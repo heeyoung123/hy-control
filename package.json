@@ -1,0 +1,16 @@
+{
+  "name": "hy-control",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm -r build",
+    "dev:remote": "scripts/dev-remote.sh",
+    "test": "node --test apps/api/src/logic.test.ts apps/web/src/topology.test.ts apps/web/src/domains.test.ts scripts/check-ui.test.mjs",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
+    "check:private": "node scripts/check-private.mjs",
+    "check:ui": "node scripts/check-ui.mjs",
+    "release": "scripts/release.sh",
+    "backup:pull": "scripts/pull-backups.sh"
+  }
+}

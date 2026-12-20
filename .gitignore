@@ -1,0 +1,14 @@
+node_modules
+dist
+*.tsbuildinfo
+
+# 비밀값·운영 데이터
+.env
+.env.dev
+data
+.dev-data
+
+# 운영 문서는 git 에 올리지 않는다 (맥 + 서버 두 곳에만). 루트 README 는 일부러 짧게
+docs/
+CLAUDE.md
+AGENTS.md

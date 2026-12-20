@@ -1,0 +1,245 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, daysLeft, gb, time, type Container, type IpStatus, type Site, type SystemInfo } from '../api';
+import {
+  Badge,
+  Button,
+  ButtonLink,
+  Grid,
+  Inset,
+  Led,
+  List,
+  ListItem,
+  Meter,
+  Notice,
+  Panel,
+  Paragraph,
+  QueryState,
+  RecordStatus,
+  Row,
+  Stack,
+  Strong,
+  Text,
+} from '../ui';
+
+export const Dashboard = () => (
+  <Grid columns="dashboard">
+    <IpPanel />
+    <SystemPanel />
+    <SitesPanel />
+    <ContainersPanel />
+  </Grid>
+);
+
+const IpPanel = () => {
+  const qc = useQueryClient();
+  const [copied, setCopied] = useState(false);
+  const { data: ip, error, isLoading } = useQuery({ queryKey: ['ip'], queryFn: () => api<IpStatus>('/ip') });
+  const recheck = useMutation({
+    mutationFn: () => api<IpStatus>('/ip/check', 'POST'),
+    onSuccess: (data) => qc.setQueryData(['ip'], data),
+  });
+  const broken = !!ip?.stale.length;
+  const copy = async () => {
+    await navigator.clipboard.writeText(ip!.publicIp!);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <Panel
+      title="공인 IP · 가비아 DNS"
+      alert={broken}
+      span="wide"
+      aside={
+        ip &&
+        (broken ? (
+          <Badge tone="bad">불일치</Badge>
+        ) : ip.error ? (
+          <Badge tone="warn">확인 실패</Badge>
+        ) : (
+          <Badge tone="ok">일치</Badge>
+        ))
+      }
+    >
+      <QueryState error={error} loading={isLoading} />
+      {ip && (
+        <>
+          <Row wrap align="end" gap="md">
+            <Stack gap="sm">
+              <Text mono size="caption" tone="faint">
+                wan.ipv4
+              </Text>
+              <Text mono size="address" weight="medium" tone={broken ? 'bad' : 'default'}>
+                {ip.publicIp ?? '---.---.---.---'}
+              </Text>
+            </Stack>
+            {ip.publicIp && <Button onClick={copy}>{copied ? '복사됨' : '복사'}</Button>}
+          </Row>
+          <List variant="records" mt="xl">
+            {ip.records.map((r) => {
+              const tone = r.ip === null ? 'off' : r.ip === ip.publicIp ? 'ok' : 'bad';
+              return (
+                <ListItem key={r.name} variant="record">
+                  <Led tone={tone} />
+                  <Text weight="medium">{r.name}</Text>
+                  <Text push mono size="xs" tone="muted">
+                    {r.ip ?? '조회 실패'}
+                  </Text>
+                  <RecordStatus bad={tone === 'bad'}>
+                    {tone === 'ok' ? 'A ✓' : tone === 'bad' ? 'A ✗' : 'A ?'}
+                  </RecordStatus>
+                </ListItem>
+              );
+            })}
+          </List>
+          {broken && (
+            <Inset mt="lg">
+              <Notice>
+                <Paragraph grow>
+                  <Strong tone="bad">DNS 불일치 · </Strong>
+                  <Strong>{ip.stale.join(', ')}</Strong> 의 A 레코드를 <Strong mono>{ip.publicIp}</Strong> 로 바꾸세요.
+                </Paragraph>
+                <ButtonLink href="https://dns.gabia.com" target="_blank" rel="noreferrer" variant="primary">
+                  가비아 DNS 열기 ↗
+                </ButtonLink>
+              </Notice>
+            </Inset>
+          )}
+          {ip.error && (
+            <Paragraph mt="md" mono size="xs" tone="warn">
+              확인 실패 · {ip.error}
+            </Paragraph>
+          )}
+          <Row gap="md" mt="lg">
+            <Text mono size="xs" tone="faint">
+              마지막 확인 {ip.checkedAt ? time(ip.checkedAt) : '—'} · 1분 간격
+            </Text>
+            <Button variant="ghost" push onClick={() => recheck.mutate()} disabled={recheck.isPending}>
+              {recheck.isPending ? '확인 중…' : '↻ 지금 확인'}
+            </Button>
+          </Row>
+          {ip.history.length > 0 && (
+            <List ordered variant="history" gap="xs" mt="md">
+              {ip.history.map((h) => (
+                <ListItem key={h.at}>
+                  {new Date(h.at).toLocaleString('ko-KR', { hour12: false })} · {h.from} →{' '}
+                  <Text mono size="xs">
+                    {h.to}
+                  </Text>
+                </ListItem>
+              ))}
+            </List>
+          )}
+        </>
+      )}
+    </Panel>
+  );
+};
+
+const SystemPanel = () => {
+  const {
+    data: s,
+    error,
+    isLoading,
+  } = useQuery({ queryKey: ['system'], queryFn: () => api<SystemInfo>('/system'), refetchInterval: 5000 });
+  return (
+    <Panel title="리소스" span="narrow">
+      <QueryState error={error} loading={isLoading} />
+      {s?.local && (
+        <Paragraph tone="faint">맥에서 실행 중이라 서버 리소스를 볼 수 없어요. 서버에 배포하면 보여요.</Paragraph>
+      )}
+      {s && !s.local && (
+        <Stack gap="2xl">
+          <Meter
+            label="CPU"
+            value={s.cpu / 100}
+            detail={`load ${s.load.map((l) => l.toFixed(2)).join(' / ')} · ${s.cpus} cores`}
+          />
+          <Meter
+            label="메모리"
+            value={1 - s.mem.free / s.mem.total}
+            detail={`${gb(s.mem.total - s.mem.free)} / ${gb(s.mem.total)}`}
+          />
+          <Meter
+            label="디스크"
+            value={1 - s.disk.free / s.disk.total}
+            detail={`${gb(s.disk.total - s.disk.free)} / ${gb(s.disk.total)} · 여유 ${gb(s.disk.free)}`}
+          />
+        </Stack>
+      )}
+    </Panel>
+  );
+};
+
+const SitesPanel = () => {
+  const { data, error, isLoading } = useQuery({
+    queryKey: ['sites'],
+    queryFn: () => api<Site[]>('/sites'),
+    refetchInterval: 60_000,
+  });
+  const live = data?.filter((s) => s.ssl && s.upstream) ?? [];
+  return (
+    <Panel title="사이트 응답" span="wide">
+      <QueryState error={error} loading={isLoading} />
+      <List columns="sites">
+        {live.map((s) => {
+          const up = s.httpStatus != null && s.httpStatus < 500;
+          const days = s.certExpires ? daysLeft(s.certExpires) : null;
+          return (
+            <ListItem key={s.file + s.names[0]} variant="card">
+              <Row>
+                <Led tone={up ? 'ok' : 'bad'} />
+                <Text truncate mono size="xs" weight="medium">
+                  {s.names[0]}
+                </Text>
+              </Row>
+              <Row mt="sm" align="baseline" justify="between">
+                <Text mono size="xs" tone="muted">
+                  HTTP {s.httpStatus ?? '—'}
+                </Text>
+                <Text mono size="xs" tone={days !== null && days < 14 ? 'bad' : 'muted'}>
+                  {days !== null ? `TLS ${days}d` : 'TLS —'}
+                </Text>
+              </Row>
+            </ListItem>
+          );
+        })}
+      </List>
+    </Panel>
+  );
+};
+
+const ContainersPanel = () => {
+  const { data, error, isLoading } = useQuery({
+    queryKey: ['containers'],
+    queryFn: () => api<Container[]>('/containers'),
+    refetchInterval: 5000,
+  });
+  const running = data?.filter((c) => c.state === 'running').length ?? 0;
+  return (
+    <Panel
+      title="컨테이너"
+      span="narrow"
+      aside={
+        data && (
+          <Text mono size="xs" tone="muted">
+            {running}/{data.length} 실행 중
+          </Text>
+        )
+      }
+    >
+      <QueryState error={error} loading={isLoading} />
+      <List gap="sm">
+        {data?.map((c) => (
+          <ListItem key={c.id} variant="row">
+            <Led tone={c.state === 'running' ? 'ok' : 'off'} />
+            <Text tone={c.state === 'running' ? 'default' : 'faint'}>{c.name}</Text>
+            <Text push mono size="xs" tone="faint">
+              {c.status}
+            </Text>
+          </ListItem>
+        ))}
+      </List>
+    </Panel>
+  );
+};

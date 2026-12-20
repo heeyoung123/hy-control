@@ -1,0 +1,25 @@
+services:
+  hy-control:
+    build: .
+    # 이름을 고정해 둬야 배포 스크립트가 직전 이미지를 hy-control:prev 로 보관하고 되돌릴 수 있다
+    image: hy-control:latest
+    container_name: hy-control
+    restart: unless-stopped
+    # node 가 PID 1 이면 SIGTERM 을 무시해서 멈출 때마다 10초 기다렸다 강제 종료(137)됨. tini 를 앞에 둔다
+    init: true
+    # host 네트워크: 127.0.0.1:443(nginx)로 사이트 확인 + 127.0.0.1:9000 에만 열기 위해
+    network_mode: host
+    env_file: .env
+    environment:
+      HOST: 127.0.0.1
+      PORT: 9000
+    volumes:
+      # 주의: docker.sock = 서버 root 권한과 같음. 그래서 127.0.0.1 에만 연다.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # sites-enabled 는 sites-available 로의 절대경로 심볼릭 링크라 둘 다 필요
+      - /etc/nginx/sites-enabled:/etc/nginx/sites-enabled:ro
+      - /etc/nginx/sites-available:/etc/nginx/sites-available:ro
+      # 접속 로그(봇 분석)와 fail2ban 로그를 읽기만 한다
+      - /var/log:/host/log:ro
+      # 1분 집계 7일치 (SQLite)
+      - ./data:/data
