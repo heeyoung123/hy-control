@@ -47,17 +47,18 @@ export const knownBot = (agent: string) => KNOWN_BOTS.find(([, re]) => re.test(a
 export interface F2bEvent {
   at: number;
   jail: string;
-  action: 'Ban' | 'Unban';
+  /** Restore: fail2ban 재시작 때 기존 차단을 다시 거는 것 (새 차단 아님) */
+  action: 'Ban' | 'Unban' | 'Restore';
   ip: string;
 }
 
 // 2026-12-20 16:20:01,234 fail2ban.actions        [812]: NOTICE  [hy-control-scanner] Ban 203.0.113.7
-const F2B = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ fail2ban\.actions\s+\[\d+\]: NOTICE\s+\[([^\]]+)\] (Ban|Unban) (\S+)/;
+const F2B = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ fail2ban\.actions\s+\[\d+\]: NOTICE\s+\[([^\]]+)\] (Restore Ban|Ban|Unban) (\S+)/;
 
 /** fail2ban 로그 시각은 서버 지역시간(KST). tzOffsetMin 으로 UTC 로 바꾼다 */
 export function parseF2bLine(line: string, tzOffsetMin = 540): F2bEvent | null {
   const m = F2B.exec(line);
   if (!m) return null;
   const at = Date.parse(`${m[1].replace(' ', 'T')}Z`) - tzOffsetMin * 60_000;
-  return { at, jail: m[2], action: m[3] as F2bEvent['action'], ip: m[4] };
+  return { at, jail: m[2], action: (m[3] === 'Restore Ban' ? 'Restore' : m[3]) as F2bEvent['action'], ip: m[4] };
 }

@@ -102,6 +102,12 @@ test('fail2ban 로그 + 요약: 1분 N번, 몇 초 만에 차단', () => {
 
   const unban = { ...ban, at: ban.at + 86_400_000, action: 'Unban' as const };
   assert.deepEqual(summarize(entries, [ban, unban], t0 + 90_000_000).bans.active, []);
+  // fail2ban 재시작: 전부 Unban 후 Restore Ban. 차단은 그대로, 새 차단으로 세지 않음, 시각은 처음 Ban
+  const restore = parseF2bLine('2026-12-20 17:00:00,001 fail2ban.actions        [900]: NOTICE  [hy-control-scanner] Restore Ban 203.0.113.9')!;
+  assert.equal(restore.action, 'Restore');
+  const restarted = summarize(entries, [ban, { ...unban, at: restore.at - 1000 }, restore], t0 + 3_600_000).bans;
+  assert.deepEqual(restarted.active, [{ ip: '203.0.113.9', at: ban.at }]);
+  assert.equal(restarted.last24h, 1);
 });
 
 test('점검표 13항목 기준', () => {

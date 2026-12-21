@@ -60,9 +60,12 @@ export function summarize(entries: AccessEntry[], f2b: F2bEvent[], now: number, 
 
   // fail2ban: IP 별 마지막 상태
   const banState = new Map<string, number | null>();
+  const lastBan = new Map<string, number>();
   let bans24 = 0;
   for (const ev of f2b.filter((e) => isOurJail(e.jail)).sort((a, b) => a.at - b.at)) {
-    banState.set(ev.ip, ev.action === 'Ban' ? ev.at : null);
+    // 재시작하면 전부 Unban 찍고 Restore Ban 으로 다시 건다. 차단 시각은 처음 Ban 그대로
+    banState.set(ev.ip, ev.action === 'Unban' ? null : ev.action === 'Restore' ? (lastBan.get(ev.ip) ?? ev.at) : ev.at);
+    if (ev.action === 'Ban') lastBan.set(ev.ip, ev.at);
     if (ev.action === 'Ban' && ev.at >= since) bans24++;
   }
   const active = [...banState].filter((x): x is [string, number] => x[1] != null).map(([ip, at]) => ({ ip, at }));
