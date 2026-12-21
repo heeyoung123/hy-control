@@ -128,7 +128,7 @@ export const ActivityPanel = () => {
     ? [
         ...data.audit.map(auditLine),
         ...data.docker.map(dockerLine),
-        ...data.backups.map((b) => ({ at: b.at, what: `DB 백업: ${b.target}`, where: '자동', tone: (b.ok ? 'ok' : 'bad') as Tone, result: b.ok ? `${(b.ms / 1000).toFixed(1)}초` : `실패: ${b.error}` })),
+        ...data.backups.map((b) => ({ at: b.at, what: `백업: ${b.target}`, where: '자동', tone: (b.ok ? 'ok' : 'bad') as Tone, result: b.ok ? `${(b.ms / 1000).toFixed(1)}초` : `실패: ${b.error}` })),
       ]
         .sort((a, b) => b.at - a.at)
         .slice(0, 60)

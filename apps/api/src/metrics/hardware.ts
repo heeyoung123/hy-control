@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Power } from './checks';
+import type { DiskHealth, Power } from './checks';
 
 // 노트북 서버라 온도와 전원(어댑터 빠지면 배터리로 버팀)이 중요하다. /sys 는 컨테이너 안에서도 호스트 값.
 const SYS = process.env.SYS_DIR || '/sys';
@@ -35,4 +35,26 @@ export async function power(): Promise<Power> {
     }
   }
   return out;
+}
+
+// 서버 cron 이 30분마다 적는 smartctl -j 결과 (deploy/disk-health). 컨테이너엔 /var/log 가 /host/log 로 붙어 있다
+const SMART = join(process.env.LOG_DIR || '/host/log', 'hy-control/smart.json');
+
+/** 디스크 SMART 요약. 설치 안 했으면 null */
+export async function diskHealth(): Promise<DiskHealth | null> {
+  const raw = await read(SMART);
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw);
+    const n = j.nvme_smart_health_information_log ?? {};
+    return {
+      passed: j.smart_status?.passed ?? null,
+      critical: n.critical_warning ?? 0,
+      usedPct: n.percentage_used ?? null,
+      mediaErrors: n.media_errors ?? 0,
+      at: (j.local_time?.time_t ?? 0) * 1000,
+    };
+  } catch {
+    return { passed: null, critical: 0, usedPct: null, mediaErrors: 0, at: 0 };
+  }
 }

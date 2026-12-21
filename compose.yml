@@ -23,3 +23,5 @@ services:
       - /var/log:/host/log:ro
       # 1분 집계 7일치 (SQLite)
       - ./data:/data
+      # 설정 파일 백업(BACKUP_CONFIG_PATHS)용으로 서버 전체를 읽기만. docker.sock 이 이미 root 급이라 권한이 더 늘지는 않음
+      - /:/hostfs:ro

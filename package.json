@@ -11,6 +11,7 @@
     "check:private": "node scripts/check-private.mjs",
     "check:ui": "node scripts/check-ui.mjs",
     "release": "scripts/release.sh",
-    "backup:pull": "scripts/pull-backups.sh"
+    "backup:pull": "scripts/pull-backups.sh",
+    "restore:test": "bash scripts/restore-test.sh"
   }
 }

@@ -104,7 +104,7 @@ test('fail2ban 로그 + 요약: 1분 N번, 몇 초 만에 차단', () => {
   assert.deepEqual(summarize(entries, [ban, unban], t0 + 90_000_000).bans.active, []);
 });
 
-test('점검표 11항목 기준', () => {
+test('점검표 13항목 기준', () => {
   const gb = 1024 ** 3;
   const base = {
     ip: { publicIp: '198.51.100.1', records: [], stale: [], checkedAt: null, error: null, history: [] },
@@ -116,8 +116,9 @@ test('점검표 11항목 기준', () => {
     fail2ban: { installed: true, active: 2, last24h: 5 },
     now: Date.parse('2026-12-20T00:00:00Z'),
   };
-  const ok = buildChecks({ ...base, backup: { configured: true, lastOkAt: base.now - 3 * 3_600_000, lastError: null } });
-  assert.equal(ok.length, 12);
+  const disk = { passed: true, critical: 0, usedPct: 3, mediaErrors: 0, at: base.now - 600_000 };
+  const ok = buildChecks({ ...base, backup: { configured: true, lastOkAt: base.now - 3 * 3_600_000, lastError: null }, smart: disk });
+  assert.equal(ok.length, 13);
   assert.ok(ok.every((c) => c.tone === 'ok'), JSON.stringify(ok.filter((c) => c.tone !== 'ok')));
 
   const bad = buildChecks({
@@ -139,6 +140,14 @@ test('점검표 11항목 기준', () => {
   assert.equal(bk({ configured: true, lastOkAt: base.now - 60 * 3_600_000, lastError: null }).tone, 'bad');
   assert.equal(bk({ configured: true, lastOkAt: base.now - 1 * 3_600_000, lastError: 'connection refused' }).tone, 'bad');
   assert.equal(bk(undefined).tone, 'off');
+
+  // 디스크 건강: 설치 전엔 정보 없음, 경고 비트는 장애, 수명 80%·측정 멈춤은 주의
+  const sm = (smart: any) => buildChecks({ ...base, smart }).find((c) => c.key === 'smart')!.tone;
+  assert.equal(sm(null), 'off');
+  assert.equal(sm({ ...disk, critical: 4 }), 'bad');
+  assert.equal(sm({ ...disk, passed: false }), 'bad');
+  assert.equal(sm({ ...disk, usedPct: 85 }), 'warn');
+  assert.equal(sm({ ...disk, at: base.now - 3 * 3_600_000 }), 'warn');
 
   // IP 확인 자체가 실패하면 '일치' 가 아니라 실패 이유를 보여 준다
   const ipErr = buildChecks({ ...base, ip: { ...base.ip, error: 'timeout' } }).find((c) => c.key === 'dns')!;

@@ -4,6 +4,8 @@ import { emptyTrack, message, step, type Track } from './policy';
 
 const WEBHOOK = process.env.DISCORD_WEBHOOK_URL || '';
 const HOST = process.env.HOST_NAME || 'hq';
+// 밖에서 지켜보는 곳(healthchecks.io)에 1분마다 "살아 있음". 서버·인터넷·이 앱 중 하나라도 죽으면 핑이 끊겨 그쪽이 알린다
+const HEARTBEAT = process.env.HEARTBEAT_URL || '';
 
 /** 1분마다 점검표를 보고, 확정 상태가 바뀐 항목만 디스코드로 */
 @Injectable()
@@ -11,16 +13,19 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('alert');
   private readonly tracks = new Map<string, Track>();
   private timer?: NodeJS.Timeout;
+  private beat?: NodeJS.Timeout;
 
   constructor(private readonly metrics: MetricsService) {}
 
   onModuleInit() {
     if (!WEBHOOK) this.log.warn('DISCORD_WEBHOOK_URL 이 비어 있어 알림은 로그에만 남김');
     this.timer = setInterval(() => this.tick().catch((e) => this.log.error(e.message)), 60_000);
+    if (HEARTBEAT) this.beat = setInterval(() => fetch(HEARTBEAT, { signal: AbortSignal.timeout(10_000) }).catch(() => {}), 60_000);
   }
 
   onModuleDestroy() {
     clearInterval(this.timer);
+    clearInterval(this.beat);
   }
 
   private async tick() {

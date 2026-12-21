@@ -5,7 +5,7 @@ import { Badge, Button, Panel, Paragraph, QueryState, Row, Table, Td, Text, Tr }
 const kb = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`);
 const when = (at: number) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
-/** DB 백업: 매일 새벽 pg_dump, 30일 보관 (서버상태 탭) */
+/** 백업: 매일 새벽 pg_dump + 설정 파일 tgz, 30일 보관 (서버상태 탭) */
 export const BackupPanel = () => {
   const qc = useQueryClient();
   const { data: b, error, isLoading } = useQuery({ queryKey: ['backups'], queryFn: () => api<BackupSummary>('/backups'), refetchInterval: 60_000 });
@@ -20,7 +20,7 @@ export const BackupPanel = () => {
 
   return (
     <Panel
-      title="DB 백업"
+      title="백업"
       alert={!!b?.lastError}
       aside={
         b?.configured && (
