@@ -7,6 +7,7 @@ export type {
   Container,
   ContainerStats,
   IpStatus,
+  Runner,
   ScannerIp,
   SecuritySummary,
   Site,

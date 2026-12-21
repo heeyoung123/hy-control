@@ -43,7 +43,7 @@ export const columns = {
   stats: 'grid-cols-2 md:grid-cols-5',
   bots: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
 } as const;
-export const columnSpan = { auto: '', wide: 'lg:col-span-7', narrow: 'lg:col-span-5', full: 'md:col-span-2' } as const;
+export const columnSpan = { auto: '', wide: 'lg:col-span-7', narrow: 'lg:col-span-5', full: 'md:col-span-2', all: 'lg:col-span-12' } as const;
 
 export const dataColor = { normal: 'var(--color-chart-normal)', scanner: 'var(--color-chart-scanner)' } as const;
 export type DataTone = keyof typeof dataColor;

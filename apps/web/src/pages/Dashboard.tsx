@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, daysLeft, gb, time, type Container, type IpStatus, type Site, type SystemInfo } from '../api';
+import { api, daysLeft, gb, time, type Container, type IpStatus, type Runner, type Site, type SystemInfo } from '../api';
 import {
   Badge,
   Button,
@@ -28,6 +28,7 @@ export const Dashboard = () => (
     <SystemPanel />
     <SitesPanel />
     <ContainersPanel />
+    <DeployPanel />
   </Grid>
 );
 
@@ -240,6 +241,61 @@ const ContainersPanel = () => {
           </ListItem>
         ))}
       </List>
+    </Panel>
+  );
+};
+
+const RESULT: Record<string, { tone: 'ok' | 'bad' | 'warn' | 'off'; word: string }> = {
+  Succeeded: { tone: 'ok', word: '성공' },
+  Failed: { tone: 'bad', word: '실패' },
+  Canceled: { tone: 'off', word: '취소' },
+  Lost: { tone: 'warn', word: '끊김' },
+};
+const ago = (at: number) => {
+  const m = Math.round((Date.now() - at) / 60_000);
+  return m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`;
+};
+
+/** push → 집 서버 runner 가 배포. runner 가 죽으면 배포가 조용히 멈춰서 여기와 점검표에 띄운다 */
+const DeployPanel = () => {
+  const { data, error, isLoading } = useQuery({ queryKey: ['runners'], queryFn: () => api<Runner[]>('/runners'), refetchInterval: 30_000 });
+  if (data && !data.length) return null;
+  return (
+    <Panel title="배포" span="all" alert={data?.some((r) => !r.alive)}>
+      <QueryState error={error} loading={isLoading} />
+      <Grid columns="charts" gap="lg">
+        {data?.map((r) => (
+          <Stack key={r.name} gap="sm">
+            <Row gap="sm">
+              <Led tone={r.alive ? 'ok' : 'bad'} />
+              <Text weight="medium">{r.repo ?? r.name}</Text>
+              <Text push mono size="xs" tone={r.alive ? 'faint' : 'bad'}>
+                {r.alive ? r.name : `${r.name} 멈춤 · push 해도 배포 안 됨`}
+              </Text>
+            </Row>
+            <List gap="xs">
+              {r.jobs.slice(0, 5).map((j) => {
+                const res = j.endedAt == null ? { tone: 'warn' as const, word: '배포 중' } : (RESULT[j.result ?? ''] ?? { tone: 'off' as const, word: j.result ?? '?' });
+                return (
+                  <ListItem key={j.startedAt} variant="row">
+                    <Badge tone={res.tone}>{res.word}</Badge>
+                    <Text size="xs">{j.job}</Text>
+                    <Text push mono size="xs" tone="faint">
+                      {ago(j.startedAt)}
+                      {j.endedAt != null && ` · ${Math.round((j.endedAt - j.startedAt) / 1000)}초`}
+                    </Text>
+                  </ListItem>
+                );
+              })}
+              {!r.jobs.length && (
+                <Text size="xs" tone="faint">
+                  아직 기록 없음
+                </Text>
+              )}
+            </List>
+          </Stack>
+        ))}
+      </Grid>
     </Panel>
   );
 };

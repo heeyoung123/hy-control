@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type BackupSummary } from '../api';
-import { Badge, Button, Panel, Paragraph, QueryState, Row, Table, Td, Text, Tr } from '../ui';
+import { Badge, Button, Link, Panel, Paragraph, QueryState, Row, Table, Td, Text, Tr } from '../ui';
 
 const kb = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`);
 const when = (at: number) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -51,7 +51,11 @@ export const BackupPanel = () => {
           <Table head={['파일', '대상', '크기', '시각']}>
             {b.files.slice(0, 10).map((f) => (
               <Tr key={f.name}>
-                <Td mono size="xs">{f.name}</Td>
+                <Td mono size="xs">
+                  <Link href={`/api/backups/files/${encodeURIComponent(f.name)}`} download size="xs" tone="default">
+                    ↓ {f.name}
+                  </Link>
+                </Td>
                 <Td size="xs" tone="muted">{f.name.split('-')[0]}</Td>
                 <Td mono size="xs">{kb(f.size)}</Td>
                 <Td size="xs" tone="muted" nowrap>{when(f.at)}</Td>

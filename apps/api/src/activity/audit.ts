@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { openDb } from '../db';
 import type { AuditRow } from '../types';
 
-// 작업 기록 (kscold audit 를 줄인 것): 상태를 바꾸는 요청(GET 아닌 것)을 모두 남긴다.
+// 작업 기록 (kscold audit 를 줄인 것): 상태를 바꾸는 요청(GET 아닌 것)과 백업 파일 내려받기를 남긴다.
 // 누가: Tailscale Serve 가 붙여 주는 로그인 머리글. SSH 터널로 들어오면 'local'
 let ready = false;
 const table = () => {
@@ -15,7 +15,8 @@ const table = () => {
 const NOISE = new Set(['/api/ip/check']);
 
 export function auditMiddleware(req: Request, res: Response, next: NextFunction) {
-  if (req.method === 'GET' || NOISE.has(req.path)) return next();
+  const download = req.method === 'GET' && req.path.startsWith('/api/backups/files/');
+  if ((req.method === 'GET' && !download) || NOISE.has(req.path)) return next();
   const at = Date.now();
   res.on('finish', () => {
     const who = String(req.headers['tailscale-user-login'] ?? 'local');

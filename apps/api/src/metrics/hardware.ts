@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DiskHealth, Power } from './checks';
+import { parseUpdates, type DiskHealth, type HostUpdates, type Power } from './checks';
 
 // 노트북 서버라 온도와 전원(어댑터 빠지면 배터리로 버팀)이 중요하다. /sys 는 컨테이너 안에서도 호스트 값.
 const SYS = process.env.SYS_DIR || '/sys';
@@ -57,4 +57,14 @@ export async function diskHealth(): Promise<DiskHealth | null> {
   } catch {
     return { passed: null, critical: 0, usedPct: null, mediaErrors: 0, at: 0 };
   }
+}
+
+const HOSTFS = process.env.HOSTFS || '/hostfs';
+
+/** 우분투 업데이트 대기·재부팅 필요. 우분투가 아니거나 HOSTFS 가 없으면 null */
+export async function hostUpdates(): Promise<HostUpdates | null> {
+  const text = await read(join(HOSTFS, 'var/lib/update-notifier/updates-available'));
+  if (text == null) return null;
+  const [reboot, pkgs] = await Promise.all([read(join(HOSTFS, 'run/reboot-required')), read(join(HOSTFS, 'run/reboot-required.pkgs'))]);
+  return { ...parseUpdates(text), reboot: reboot != null, rebootPkgs: [...new Set((pkgs ?? '').split('\n').filter(Boolean))] };
 }

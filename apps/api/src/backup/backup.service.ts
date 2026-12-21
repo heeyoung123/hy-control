@@ -118,6 +118,11 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** 목록에 있는 파일 이름만 (경로 조작 막기) */
+  async filePath(name: string) {
+    return (await this.files()).some((f) => f.name === name) ? join(DIR, name) : null;
+  }
+
   /** 점검표용 */
   health() {
     const last = openDb().prepare('SELECT ok, error FROM backup_runs ORDER BY at DESC LIMIT 1').get() as { ok: number; error: string | null } | undefined;

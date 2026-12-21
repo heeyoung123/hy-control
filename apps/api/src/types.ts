@@ -53,6 +53,7 @@ export type { Check, CheckTone } from './metrics/checks';
 export type { SecuritySummary, ScannerIp } from './security/summary';
 export type { BackupRun, BackupSummary } from './backup/policy';
 export type { ContainerActivity, DockerEvent } from './docker/cleanup';
+export type { Runner, RunnerJob } from './runners/parse';
 
 /** 작업 기록 한 줄 (activity/audit.ts) */
 export interface AuditRow {

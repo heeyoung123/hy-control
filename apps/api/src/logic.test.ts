@@ -110,7 +110,7 @@ test('fail2ban 로그 + 요약: 1분 N번, 몇 초 만에 차단', () => {
   assert.equal(restarted.last24h, 1);
 });
 
-test('점검표 13항목 기준', () => {
+test('점검표 15항목 기준', () => {
   const gb = 1024 ** 3;
   const base = {
     ip: { publicIp: '198.51.100.1', records: [], stale: [], checkedAt: null, error: null, history: [] },
@@ -123,8 +123,10 @@ test('점검표 13항목 기준', () => {
     now: Date.parse('2026-12-20T00:00:00Z'),
   };
   const disk = { passed: true, critical: 0, usedPct: 3, mediaErrors: 0, at: base.now - 600_000 };
-  const ok = buildChecks({ ...base, backup: { configured: true, lastOkAt: base.now - 3 * 3_600_000, lastError: null }, smart: disk });
-  assert.equal(ok.length, 13);
+  const updates = { total: 140, security: 0, reboot: false, rebootPkgs: [] };
+  const runner = { name: 'web-home', repo: 'example/web', alive: true, jobs: [{ job: 'deploy', startedAt: base.now - 3_600_000, endedAt: base.now - 3_500_000, result: 'Succeeded' }] };
+  const ok = buildChecks({ ...base, backup: { configured: true, lastOkAt: base.now - 3 * 3_600_000, lastError: null }, smart: disk, updates, runners: [runner] });
+  assert.equal(ok.length, 15);
   assert.ok(ok.every((c) => c.tone === 'ok'), JSON.stringify(ok.filter((c) => c.tone !== 'ok')));
 
   const bad = buildChecks({
@@ -154,6 +156,19 @@ test('점검표 13항목 기준', () => {
   assert.equal(sm({ ...disk, passed: false }), 'bad');
   assert.equal(sm({ ...disk, usedPct: 85 }), 'warn');
   assert.equal(sm({ ...disk, at: base.now - 3 * 3_600_000 }), 'warn');
+
+  // 업데이트: 재부팅 필요·보안 업데이트가 쌓이면 주의
+  const upd = (u: any) => buildChecks({ ...base, updates: u }).find((c) => c.key === 'updates')!.tone;
+  assert.equal(upd({ ...updates, reboot: true }), 'warn');
+  assert.equal(upd({ ...updates, security: 3 }), 'warn');
+  assert.equal(upd(null), 'off');
+
+  // 배포 일꾼: 죽으면 장애, 마지막 배포 실패면 주의, 설정 안 했으면 정보 없음
+  const run = (runners: any) => buildChecks({ ...base, runners }).find((c) => c.key === 'runners')!;
+  assert.equal(run([{ ...runner, alive: false }]).tone, 'bad');
+  assert.equal(run([{ ...runner, jobs: [{ ...runner.jobs[0], result: 'Failed' }] }]).tone, 'warn');
+  assert.equal(run([{ ...runner, jobs: [{ ...runner.jobs[0], endedAt: null, result: null }] }]).value, '배포 중');
+  assert.equal(run(undefined).tone, 'off');
 
   // IP 확인 자체가 실패하면 '일치' 가 아니라 실패 이유를 보여 준다
   const ipErr = buildChecks({ ...base, ip: { ...base.ip, error: 'timeout' } }).find((c) => c.key === 'dns')!;
@@ -284,4 +299,31 @@ test('작업 기록 묶기: 배포 4줄 → 1줄, 일회용 실행, 비정상 �
   const later = groupEvents([e('die', 'web', 1), e('die', 'db', 143), e('die', 'api', 137), e('oom', 'cache'), e('die', 'hq-app', 143), e('start', 'hq-app')]);
   assert.deepEqual(out.map((a) => [a.kind, a.container, a.image]), [['run', 'flamboyant_turing', 'node:24-alpine'], ['deploy', 'hq-app', 'hq-app:latest']]);
   assert.deepEqual(later.map((a) => [a.kind, a.container]), [['restart', 'hq-app'], ['oom', 'cache'], ['killed', 'api'], ['stop', 'db'], ['crash', 'web']]);
+});
+
+import { parseRunnerLog, repoOf } from './runners/parse.ts';
+import { parseUpdates } from './metrics/checks.ts';
+
+test('배포 runner 로그 → 배포 기록', () => {
+  const log = [
+    '[2026-12-18 09:05:56Z INFO Terminal] WRITE LINE: 2026-12-18 09:05:56Z: Running job: deploy',
+    '[2026-12-18 09:06:00Z INFO JobDispatcher] noise',
+    '[2026-12-18 09:06:27Z INFO Terminal] WRITE LINE: 2026-12-18 09:06:27Z: Job deploy completed with result: Succeeded',
+    '[2026-12-18 10:00:00Z INFO Terminal] WRITE LINE: 2026-12-18 10:00:00Z: Running job: deploy',
+    // 끝 줄 없이 다음 일이 시작 = runner 가 도중에 꺼짐
+    '[2026-12-18 11:00:00Z INFO Terminal] WRITE LINE: 2026-12-18 11:00:00Z: Running job: deploy',
+    '[2026-12-18 11:02:00Z INFO Terminal] WRITE LINE: 2026-12-18 11:02:00Z: Job deploy completed with result: Failed',
+    '[2026-12-18 12:00:00Z INFO Terminal] WRITE LINE: 2026-12-18 12:00:00Z: Running job: deploy',
+  ].join('\n');
+  const jobs = parseRunnerLog(log);
+  assert.deepEqual(jobs.map((j) => j.result), [null, 'Failed', 'Lost', 'Succeeded'], '최근 것부터');
+  assert.equal(jobs[3].endedAt! - jobs[3].startedAt, 31_000);
+  assert.equal(repoOf('https://github.com/example/web'), 'example/web');
+});
+
+test('우분투 업데이트 알림 파일 (한국어·영어)', () => {
+  const ko = '\nApplications를 위한 확장된 보안 유지보수 비활성화됨.\n\n140개의 업데이트가 즉시 적용 가능합니다.\n이 중 2개는 표준 보안 업데이트입니다.\nESM Apps로 5개의 추가 보안 업데이트를 적용할 수 있습니다.\n';
+  assert.deepEqual(parseUpdates(ko), { total: 140, security: 2 });
+  const en = '12 updates can be applied immediately.\n3 of these updates are standard security updates.\n10 additional security updates can be applied with ESM Apps.\n';
+  assert.deepEqual(parseUpdates(en), { total: 12, security: 3 });
 });

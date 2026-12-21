@@ -16,10 +16,12 @@ import { AlertService } from './alerts/alert.service';
 import { BackupController } from './backup/backup.controller';
 import { ActivityController } from './activity/activity.controller';
 import { BackupService } from './backup/backup.service';
+import { RunnersController } from './runners/runners.controller';
+import { RunnersService } from './runners/runners.service';
 
 // ponytail: 기능별 Module 파일 없이 한 곳에 등록. 기능이 커지면 폴더마다 *.module.ts 로 분리.
 @Module({
-  controllers: [SystemController, DockerController, NginxController, IpController, SecurityController, MetricsController, BackupController, ActivityController],
-  providers: [SystemService, DockerService, NginxService, IpService, SecurityService, GeoService, MetricsService, AlertService, BackupService],
+  controllers: [SystemController, DockerController, NginxController, IpController, SecurityController, MetricsController, BackupController, ActivityController, RunnersController],
+  providers: [SystemService, DockerService, NginxService, IpService, SecurityService, GeoService, MetricsService, AlertService, BackupService, RunnersService],
 })
 export class AppModule {}

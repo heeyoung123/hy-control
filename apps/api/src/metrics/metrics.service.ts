@@ -8,7 +8,8 @@ import { NginxService } from '../nginx/nginx.service';
 import { SecurityService } from '../security/security.service';
 import { SystemService } from '../system/system.service';
 import { buildChecks } from './checks';
-import { cpuTemp, diskHealth, power } from './hardware';
+import { cpuTemp, diskHealth, hostUpdates, power } from './hardware';
+import { RunnersService } from '../runners/runners.service';
 
 const MIN = 60_000;
 const KEEP_MS = 7 * 24 * 60 * MIN;
@@ -35,6 +36,7 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
     private readonly ip: IpService,
     private readonly security: SecurityService,
     private readonly backup: BackupService,
+    private readonly runners: RunnersService,
   ) {}
 
   onModuleInit() {
@@ -101,7 +103,10 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
 
   async checks() {
     const now = Date.now();
-    const [sys, containers, sites, temp, pw, smart] = await Promise.all([this.system.info('checks'), this.docker.list(), this.nginx.sites(), cpuTemp(), power(), diskHealth()]);
+    const [sys, containers, sites, temp, pw, smart, updates, runners] = await Promise.all([
+      this.system.info('checks'), this.docker.list(), this.nginx.sites(), cpuTemp(), power(), diskHealth(), hostUpdates(),
+      this.runners.configured ? this.runners.list() : undefined,
+    ]);
     const cpu5 = this.db.prepare('SELECT avg(cpu) v FROM minutes WHERE ts >= ?').get(now - 5 * MIN) as { v: number | null };
     const sec = this.security.summary();
     return buildChecks({
@@ -116,6 +121,8 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
       fail2ban: { installed: sec.fail2ban, active: sec.bans.active.length, last24h: sec.bans.last24h },
       backup: this.backup.health(),
       smart,
+      updates,
+      runners,
       now,
     });
   }

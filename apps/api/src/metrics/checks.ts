@@ -1,5 +1,6 @@
-// 점검표 13항목. 순수 함수 (logic.test.ts). 기준을 바꾸려면 여기만 고치면 된다.
+// 점검표 15항목. 순수 함수 (logic.test.ts). 기준을 바꾸려면 여기만 고치면 된다.
 import type { Container, IpStatus, Site, SystemInfo } from '../types';
+import type { Runner } from '../runners/parse.ts';
 
 export interface Power {
   /** 어댑터 연결. 데스크톱처럼 전원 정보가 없으면 null */
@@ -19,6 +20,31 @@ export interface DiskHealth {
   mediaErrors: number;
   /** 측정 시각 ms */
   at: number;
+}
+
+/** 서버 패키지 업데이트 (hardware.ts hostUpdates) */
+export interface HostUpdates {
+  total: number;
+  security: number;
+  reboot: boolean;
+  /** 재부팅이 필요한 이유가 된 패키지 */
+  rebootPkgs: string[];
+}
+
+/**
+ * 우분투 update-notifier 가 남기는 updates-available 파일. 서버 언어(한국어/영어) 둘 다.
+ * ESM(유료 확장) 줄의 숫자는 설치할 수 없는 것이라 뺀다
+ */
+export function parseUpdates(text: string): { total: number; security: number } {
+  let total = 0;
+  let security = 0;
+  for (const line of text.split('\n')) {
+    const n = line.match(/\d+/);
+    if (!n || /ESM/i.test(line)) continue;
+    if (/보안|security/i.test(line)) security = Number(n[0]);
+    else if (/즉시|immediately|can be applied/i.test(line)) total = Number(n[0]);
+  }
+  return { total, security };
 }
 
 export type CheckTone = 'ok' | 'warn' | 'bad' | 'off';
@@ -43,6 +69,9 @@ export interface CheckInput {
   fail2ban: { installed: boolean; active: number; last24h: number };
   backup?: { configured: boolean; lastOkAt: number | null; lastError: string | null };
   smart?: DiskHealth | null;
+  updates?: HostUpdates | null;
+  /** 설정 안 했으면 undefined */
+  runners?: Runner[];
   now: number;
 }
 
@@ -65,6 +94,11 @@ export function buildChecks(i: CheckInput): Check[] {
   const sm = i.smart;
   // 30분마다 적히니 2시간 넘게 그대로면 cron 이 멈춘 것
   const smartStale = sm != null && i.now - sm.at > 2 * 3_600_000;
+  const up = i.updates;
+  const rs = i.runners;
+  const deadRunners = rs?.filter((r) => !r.alive) ?? [];
+  const failedRunners = rs?.filter((r) => r.jobs[0]?.result && r.jobs[0].result !== 'Succeeded') ?? [];
+  const deploying = rs?.filter((r) => r.jobs[0] && r.jobs[0].endedAt == null) ?? [];
 
   const checks: Check[] = [
     {
@@ -120,9 +154,37 @@ export function buildChecks(i: CheckInput): Check[] {
               ? `읽기·쓰기 오류 ${sm.mediaErrors}건`
               : undefined,
     },
+    {
+      key: 'updates',
+      label: '업데이트',
+      // 보안 업데이트는 자동 설치(unattended-upgrades)라 쌓여 있으면 자동 설치가 멈춘 것. 재부팅 필요는 직접 판단
+      tone: !up ? 'off' : up.reboot || up.security ? 'warn' : 'ok',
+      value: !up ? '—' : up.reboot ? '재부팅 필요' : `${up.total}개 대기`,
+      detail: !up
+        ? undefined
+        : up.reboot
+          ? `재부팅해야 적용: ${up.rebootPkgs.slice(0, 3).join(', ') || '커널 등'}`
+          : up.security
+            ? `보안 업데이트 ${up.security}개가 자동 설치 안 됨`
+            : '보안 업데이트는 자동 설치',
+    },
+    {
+      key: 'runners',
+      label: '배포 일꾼',
+      // runner 가 죽으면 push 해도 배포가 조용히 안 됨. 마지막 배포 실패는 사이트는 이전 버전으로 살아 있어서 주의
+      tone: !rs?.length ? 'off' : deadRunners.length ? 'bad' : failedRunners.length ? 'warn' : 'ok',
+      value: !rs?.length ? '—' : deploying.length ? '배포 중' : `${rs.length - deadRunners.length}/${rs.length} 대기`,
+      detail: !rs?.length
+        ? 'RUNNER_DIRS 를 설정하면 켜짐'
+        : deadRunners.length
+          ? `멈춤: ${deadRunners.map((r) => r.name).join(', ')}`
+          : failedRunners.length
+            ? `마지막 배포 실패: ${failedRunners.map((r) => r.name).join(', ')}`
+            : undefined,
+    },
   ];
   if (!i.sys.local) return checks;
   // 맥에서 개발 실행 중: 이 값들은 맥 것이라 장애로 띄우면 거짓 경보
-  const HOST = new Set(['cpu', 'mem', 'disk', 'temp', 'power', 'smart']);
+  const HOST = new Set(['cpu', 'mem', 'disk', 'temp', 'power', 'smart', 'updates']);
   return checks.map((c) => (HOST.has(c.key) ? { ...c, tone: 'off', value: '—', detail: '맥에서 실행 중 · 서버에 배포하면 보여요' } : c));
 }

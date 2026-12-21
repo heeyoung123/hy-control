@@ -89,9 +89,12 @@ const ACTION_WORD = { start: '시작', stop: '정지', restart: '재시작' } as
 
 const auditLine = (r: AuditRow): Line => {
   const m = r.path.match(/^\/api\/containers\/([^/]+)\/(start|stop|restart)$/);
-  const what = m
+  const file = r.path.match(/^\/api\/backups\/files\/(.+)$/)?.[1];
+  const what = file
+    ? `백업 내려받기: ${decodeURIComponent(file)}`
+    : m
     ? `컨테이너 ${ACTION_WORD[m[2] as keyof typeof ACTION_WORD]}: ${m[1]}`
-    : ({ '/api/backups/run': 'DB 지금 백업', '/api/docker/prune/images': '옛 이미지 정리', '/api/docker/prune/build-cache': '빌드 캐시 정리' } as Record<string, string>)[r.path] ?? `${r.method} ${r.path}`;
+    : ({ '/api/backups/run': '지금 백업', '/api/docker/prune/images': '옛 이미지 정리', '/api/docker/prune/build-cache': '빌드 캐시 정리' } as Record<string, string>)[r.path] ?? `${r.method} ${r.path}`;
   const ok = r.status < 400;
   return { at: r.at, what, where: `컨트롤러 · ${r.who}`, tone: ok ? 'ok' : 'bad', result: ok ? '성공' : `실패 ${r.status}` };
 }
