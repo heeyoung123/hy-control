@@ -64,3 +64,12 @@ export interface AuditRow {
   status: number;
   ms: number;
 }
+
+/** 사이트별 가동률 (metrics.service uptime) */
+export interface SiteUptime {
+  name: string;
+  /** 처음 잰 시각 */
+  since: number;
+  /** '24h' | '7d' | '30d' */
+  windows: Record<string, { pct: number; downMinutes: number }>;
+}

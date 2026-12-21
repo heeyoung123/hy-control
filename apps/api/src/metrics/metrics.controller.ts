@@ -5,10 +5,16 @@ import { MetricsService } from './metrics.service';
 export class MetricsController {
   constructor(private readonly metrics: MetricsService) {}
 
-  /** 점검표 11항목 */
+  /** 점검표 15항목 */
   @Get('checks')
   checks() {
     return this.metrics.checks();
+  }
+
+  /** 사이트별 가동률 24시간·7일·30일 */
+  @Get('uptime')
+  uptime() {
+    return this.metrics.uptime();
   }
 
   /** 1분 집계 그래프 (7일 보관) */

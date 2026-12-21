@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../db';
+import type { SiteUptime } from '../types';
 import { BackupService } from '../backup/backup.service';
 import { DockerService } from '../docker/docker.service';
 import { IpService } from '../ip/ip.service';
@@ -21,7 +22,11 @@ const RANGE: Record<string, number> = { '1h': 60 * MIN, '6h': 360 * MIN, '24h': 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS minutes (
   ts INTEGER PRIMARY KEY, cpu REAL, mem REAL, disk REAL, load REAL, temp REAL,
   ac INTEGER, battery INTEGER, req INTEGER, s5xx INTEGER, scan INTEGER,
-  up INTEGER, containers INTEGER, sites_up INTEGER, sites INTEGER)`;
+  up INTEGER, containers INTEGER, sites_up INTEGER, sites INTEGER);
+CREATE TABLE IF NOT EXISTS site_minutes (ts INTEGER, name TEXT, up INTEGER, PRIMARY KEY (ts, name))`;
+// 사이트별 가동률은 한 달치 (사이트 3개 × 43,200분 ≈ 13만 줄)
+const SITE_KEEP_MS = 30 * 24 * 60 * MIN;
+const UPTIME_WINDOWS = { '24h': 1440 * MIN, '7d': 7 * 1440 * MIN, '30d': SITE_KEEP_MS } as const;
 
 @Injectable()
 export class MetricsService implements OnModuleInit, OnModuleDestroy {
@@ -82,7 +87,10 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
           https.filter((s) => s.httpStatus != null && s.httpStatus < 500).length,
           https.length,
         );
+      const site = this.db.prepare('INSERT OR REPLACE INTO site_minutes VALUES (?,?,?)');
+      for (const s of https) site.run(ts, s.names[0], Number(s.httpStatus != null && s.httpStatus < 500));
       this.db.prepare('DELETE FROM minutes WHERE ts < ?').run(Date.now() - KEEP_MS);
+      this.db.prepare('DELETE FROM site_minutes WHERE ts < ?').run(Date.now() - SITE_KEEP_MS);
     } catch (e) {
       this.log.error(`1분 집계 실패: ${(e as Error).message}`);
     }
@@ -99,6 +107,27 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
       )
       .all(bucket, bucket, Date.now() - RANGE[range]);
     return { range, bucket, points: rows };
+  }
+
+  /** 사이트별 가동률: 기간마다 정상인 분 / 잰 분. 잰 지 얼마 안 됐으면 since 로 몇 일치인지 보인다 */
+  uptime(): SiteUptime[] {
+    const now = Date.now();
+    const out = new Map<string, SiteUptime>();
+    for (const [key, ms] of Object.entries(UPTIME_WINDOWS)) {
+      const rows = this.db.prepare('SELECT name, sum(up) up, count(*) n, min(ts) since FROM site_minutes WHERE ts >= ? GROUP BY name').all(now - ms) as {
+        name: string;
+        up: number;
+        n: number;
+        since: number;
+      }[];
+      for (const r of rows) {
+        const site = out.get(r.name) ?? { name: r.name, since: r.since, windows: {} };
+        site.windows[key] = { pct: (r.up / r.n) * 100, downMinutes: r.n - r.up };
+        site.since = Math.min(site.since, r.since);
+        out.set(r.name, site);
+      }
+    }
+    return [...out.values()];
   }
 
   async checks() {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, daysLeft, gb, time, type Container, type IpStatus, type Runner, type Site, type SystemInfo } from '../api';
+import { api, daysLeft, gb, time, type Container, type IpStatus, type Runner, type Site, type SiteUptime, type SystemInfo } from '../api';
 import {
   Badge,
   Button,
@@ -178,6 +178,7 @@ const SitesPanel = () => {
     queryFn: () => api<Site[]>('/sites'),
     refetchInterval: 60_000,
   });
+  const uptime = useQuery({ queryKey: ['uptime'], queryFn: () => api<SiteUptime[]>('/uptime'), refetchInterval: 60_000 });
   const live = data?.filter((s) => s.ssl && s.upstream) ?? [];
   return (
     <Panel title="사이트 응답" span="wide">
@@ -202,11 +203,50 @@ const SitesPanel = () => {
                   {days !== null ? `TLS ${days}d` : 'TLS —'}
                 </Text>
               </Row>
+              <Uptime u={uptime.data?.find((u) => u.name === s.names[0])} />
             </ListItem>
           );
         })}
       </List>
     </Panel>
+  );
+};
+
+// 99.999 가 100 으로 반올림돼 보이지 않게 내림
+const pct = (v: number) => (v >= 100 ? '100%' : `${Math.floor(v * 100) / 100}%`);
+const WINDOWS = [
+  { key: '24h', ms: 86_400_000, label: '24시간' },
+  { key: '7d', ms: 7 * 86_400_000, label: '7일' },
+  { key: '30d', ms: 30 * 86_400_000, label: '30일' },
+] as const;
+
+/**
+ * 사이트 카드 아래 가동률. 잰 지 얼마 안 됐으면 긴 창은 앞 창과 같은 값이라 숨기고,
+ * 창보다 짧게 잰 건 실제로 잰 기간으로 적는다 (3일 잰 걸 '7일'이라 하지 않게)
+ */
+const Uptime = ({ u }: { u?: SiteUptime }) => {
+  if (!u) return null;
+  const measured = Date.now() - u.since;
+  const span = (ms: number) =>
+    ms < 3_600_000 ? `${Math.max(1, Math.round(ms / 60_000))}분` : ms < 86_400_000 ? `${Math.round(ms / 3_600_000)}시간` : `${Math.round(ms / 86_400_000)}일`;
+  return (
+    <Stack gap="xs" mt="sm">
+      {WINDOWS.filter((w, i) => i === 0 || measured > WINDOWS[i - 1].ms).map((w) => {
+        const v = u.windows[w.key];
+        if (!v) return null;
+        return (
+          <Row key={w.key} justify="between">
+            <Text mono size="xs" tone="faint">
+              가동 {measured >= w.ms ? w.label : span(measured)}
+            </Text>
+            <Text mono size="xs" tone={v.pct >= 99.9 ? 'ok' : v.pct >= 99 ? 'warn' : 'bad'}>
+              {pct(v.pct)}
+              {v.downMinutes > 0 && ` · ${v.downMinutes}분 멈춤`}
+            </Text>
+          </Row>
+        );
+      })}
+    </Stack>
   );
 };
 

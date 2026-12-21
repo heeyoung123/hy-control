@@ -11,6 +11,7 @@ export type {
   ScannerIp,
   SecuritySummary,
   Site,
+  SiteUptime,
   SystemInfo,
 } from '../../api/src/types';
 
