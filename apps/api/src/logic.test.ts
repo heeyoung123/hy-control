@@ -123,7 +123,7 @@ test('점검표 15항목 기준', () => {
     now: Date.parse('2026-12-20T00:00:00Z'),
   };
   const disk = { passed: true, critical: 0, usedPct: 3, mediaErrors: 0, at: base.now - 600_000 };
-  const updates = { total: 140, security: 0, reboot: false, rebootPkgs: [] };
+  const updates = { total: 140, security: 0, reboot: false, rebootPkgs: [], autoAt: base.now - 3_600_000 };
   const runner = { name: 'web-home', repo: 'example/web', alive: true, jobs: [{ job: 'deploy', startedAt: base.now - 3_600_000, endedAt: base.now - 3_500_000, result: 'Succeeded' }] };
   const ok = buildChecks({ ...base, backup: { configured: true, lastOkAt: base.now - 3 * 3_600_000, lastError: null }, smart: disk, updates, runners: [runner] });
   assert.equal(ok.length, 15);
@@ -157,10 +157,16 @@ test('점검표 15항목 기준', () => {
   assert.equal(sm({ ...disk, usedPct: 85 }), 'warn');
   assert.equal(sm({ ...disk, at: base.now - 3 * 3_600_000 }), 'warn');
 
-  // 업데이트: 재부팅 필요·보안 업데이트가 쌓이면 주의
+  // 업데이트: 재부팅 필요, 자동 설치가 멈춘 채 보안 업데이트가 남으면 주의. 막 나온 보안 업데이트는 괜찮음
   const upd = (u: any) => buildChecks({ ...base, updates: u }).find((c) => c.key === 'updates')!.tone;
   assert.equal(upd({ ...updates, reboot: true }), 'warn');
-  assert.equal(upd({ ...updates, security: 3 }), 'warn');
+  assert.equal(upd({ ...updates, security: 3 }), 'ok');
+  assert.equal(upd({ ...updates, security: 3, autoAt: base.now - 3 * 86_400_000 }), 'warn');
+  assert.equal(upd({ ...updates, security: 3, autoAt: null }), 'warn');
+
+  // 5xx: 1~2건은 알림 안 감
+  const err = (n: number) => buildChecks({ ...base, s5xx5: n }).find((c) => c.key === '5xx')!.tone;
+  assert.deepEqual([0, 2, 3, 11].map(err), ['ok', 'ok', 'warn', 'bad']);
   assert.equal(upd(null), 'off');
 
   // 배포 일꾼: 죽으면 장애, 마지막 배포 실패면 주의, 설정 안 했으면 정보 없음

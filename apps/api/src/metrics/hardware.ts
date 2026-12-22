@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseUpdates, type DiskHealth, type HostUpdates, type Power } from './checks';
 
@@ -66,5 +66,6 @@ export async function hostUpdates(): Promise<HostUpdates | null> {
   const text = await read(join(HOSTFS, 'var/lib/update-notifier/updates-available'));
   if (text == null) return null;
   const [reboot, pkgs] = await Promise.all([read(join(HOSTFS, 'run/reboot-required')), read(join(HOSTFS, 'run/reboot-required.pkgs'))]);
-  return { ...parseUpdates(text), reboot: reboot != null, rebootPkgs: [...new Set((pkgs ?? '').split('\n').filter(Boolean))] };
+  const autoAt = await stat(join(HOSTFS, 'var/log/unattended-upgrades/unattended-upgrades.log')).then((s) => s.mtimeMs, () => null);
+  return { ...parseUpdates(text), reboot: reboot != null, rebootPkgs: [...new Set((pkgs ?? '').split('\n').filter(Boolean))], autoAt };
 }

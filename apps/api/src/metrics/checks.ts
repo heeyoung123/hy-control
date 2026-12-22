@@ -29,6 +29,8 @@ export interface HostUpdates {
   reboot: boolean;
   /** 재부팅이 필요한 이유가 된 패키지 */
   rebootPkgs: string[];
+  /** 자동 보안 업데이트(unattended-upgrades)가 마지막으로 돈 시각 ms. 로그 파일 수정 시각 */
+  autoAt: number | null;
 }
 
 /**
@@ -95,6 +97,7 @@ export function buildChecks(i: CheckInput): Check[] {
   // 30분마다 적히니 2시간 넘게 그대로면 cron 이 멈춘 것
   const smartStale = sm != null && i.now - sm.at > 2 * 3_600_000;
   const up = i.updates;
+  const autoStuck = !!up?.security && (up.autoAt == null || i.now - up.autoAt > 48 * 3_600_000);
   const rs = i.runners;
   const deadRunners = rs?.filter((r) => !r.alive) ?? [];
   const failedRunners = rs?.filter((r) => r.jobs[0]?.result && r.jobs[0].result !== 'Succeeded') ?? [];
@@ -109,7 +112,8 @@ export function buildChecks(i: CheckInput): Check[] {
       detail: i.ip?.stale.length ? `가비아 고칠 것: ${i.ip.stale.join(', ')}` : i.ip?.error ? `IP 확인 실패: ${i.ip.error}` : '가비아 A 레코드 일치',
     },
     { key: 'sites', label: '사이트 응답', tone: down.length ? 'bad' : https.length ? 'ok' : 'off', value: `${https.length - down.length}/${https.length}`, detail: down.length ? `응답 없음: ${down.map((s) => s.names[0]).join(', ')}` : undefined },
-    { key: '5xx', label: '5xx 오류 (5분)', tone: i.s5xx5 === 0 ? 'ok' : i.s5xx5 <= 5 ? 'warn' : 'bad', value: `${i.s5xx5}건` },
+    // 1~2건은 외부 탓이 흔함 (예: 이미지 최적화가 바깥 저장소에서 원본을 받다 끊김). 화면엔 건수 그대로 보이고 알림만 안 감
+    { key: '5xx', label: '5xx 오류 (5분)', tone: i.s5xx5 <= 2 ? 'ok' : i.s5xx5 <= 10 ? 'warn' : 'bad', value: `${i.s5xx5}건` },
     { key: 'tls', label: '인증서', tone: minDays == null ? 'off' : minDays < 7 ? 'bad' : minDays < 14 ? 'warn' : 'ok', value: minDays == null ? '—' : `${minDays}일 남음`, detail: '가장 먼저 끝나는 것 기준' },
     { key: 'containers', label: '컨테이너', tone: dead.length ? 'bad' : 'ok', value: `${i.containers.filter((c) => c.state === 'running').length}/${i.containers.length} 실행`, detail: dead.length ? `사이트 컨테이너 멈춤: ${dead.map((c) => c.name).join(', ')}` : undefined },
     { key: 'cpu', label: 'CPU (5분 평균)', tone: level(i.cpu5, 70, 90), value: `${Math.round(i.cpu5)}%`, detail: `load ${i.sys.load[0].toFixed(2)}` },
@@ -157,16 +161,19 @@ export function buildChecks(i: CheckInput): Check[] {
     {
       key: 'updates',
       label: '업데이트',
-      // 보안 업데이트는 자동 설치(unattended-upgrades)라 쌓여 있으면 자동 설치가 멈춘 것. 재부팅 필요는 직접 판단
-      tone: !up ? 'off' : up.reboot || up.security ? 'warn' : 'ok',
+      // 보안 업데이트는 하루 두 번 자동 설치(unattended-upgrades). 나온 뒤 설치까지 몇 시간은 정상이라,
+      // 자동 설치가 이틀 넘게 안 돌았는데 보안 업데이트가 남아 있을 때만 주의. 재부팅 필요는 직접 판단
+      tone: !up ? 'off' : up.reboot || autoStuck ? 'warn' : 'ok',
       value: !up ? '—' : up.reboot ? '재부팅 필요' : `${up.total}개 대기`,
       detail: !up
         ? undefined
         : up.reboot
           ? `재부팅해야 적용: ${up.rebootPkgs.slice(0, 3).join(', ') || '커널 등'}`
-          : up.security
-            ? `보안 업데이트 ${up.security}개가 자동 설치 안 됨`
-            : '보안 업데이트는 자동 설치',
+          : autoStuck
+            ? `보안 업데이트 ${up.security}개, 자동 설치가 이틀 넘게 안 돎`
+            : up.security
+              ? `보안 업데이트 ${up.security}개는 곧 자동 설치`
+              : '보안 업데이트는 자동 설치',
     },
     {
       key: 'runners',
